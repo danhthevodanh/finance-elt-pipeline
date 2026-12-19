@@ -1,0 +1,50 @@
+version: 2
+
+models:
+  - name: fct_transactions
+    description: "One row per valid transaction, with the EUR-converted amount."
+    columns:
+      - name: transaction_id
+        tests:
+          - not_null
+          - unique
+      - name: account_id
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_account')
+              field: account_id
+      - name: currency
+        tests:
+          - relationships:
+              to: ref('dim_currency')
+              field: currency_code
+      - name: txn_date
+        tests:
+          - relationships:
+              to: ref('dim_date')
+              field: date_day
+      - name: amount_eur
+        tests:
+          - not_null
+
+  - name: dim_account
+    columns:
+      - name: account_id
+        tests:
+          - not_null
+          - unique
+
+  - name: dim_currency
+    columns:
+      - name: currency_code
+        tests:
+          - not_null
+          - unique
+
+  - name: dim_date
+    columns:
+      - name: date_day
+        tests:
+          - not_null
+          - unique

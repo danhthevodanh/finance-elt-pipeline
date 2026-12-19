@@ -1,0 +1,10 @@
+# Local dbt profile for the demo. The warehouse is a single DuckDB file.
+# WAREHOUSE_PATH is set by the Makefile / runner to an absolute path; the default
+# below works when you run dbt from inside this directory (dbt/finance).
+finance:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: "{{ env_var('WAREHOUSE_PATH', '../../data/warehouse.duckdb') }}"
+      threads: 4

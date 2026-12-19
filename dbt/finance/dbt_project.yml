@@ -1,0 +1,31 @@
+name: "finance"
+version: "1.0.0"
+config-version: 2
+
+profile: "finance"
+
+model-paths: ["models"]
+snapshot-paths: ["snapshots"]
+test-paths: ["tests"]
+macro-paths: ["macros"]
+
+target-path: "target"
+clean-targets:
+  - "target"
+  - "dbt_packages"
+
+models:
+  finance:
+    staging:
+      +materialized: view
+      +schema: staging
+    marts:
+      +materialized: table
+      +schema: marts
+    quality:
+      +materialized: view
+      +schema: quality
+
+snapshots:
+  finance:
+    +target_schema: snapshots

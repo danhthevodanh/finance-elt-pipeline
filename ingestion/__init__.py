@@ -1,0 +1,1 @@
+"""Finance ELT ingestion package."""

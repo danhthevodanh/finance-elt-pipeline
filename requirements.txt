@@ -1,0 +1,14 @@
+# Core pipeline
+duckdb>=1.1
+dbt-duckdb>=1.9
+faker>=30.0
+
+# Reporting
+pandas>=2.2
+matplotlib>=3.9
+
+# Tests
+pytest>=8.0
+
+# Optional interactive dashboard (not required for the core pipeline or CI)
+# streamlit>=1.37

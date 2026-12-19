@@ -1,0 +1,48 @@
+version: 2
+
+models:
+  - name: stg_transactions_classified
+    description: "Every raw transaction row tagged as valid / rejected / duplicate."
+    columns:
+      - name: record_status
+        tests:
+          - accepted_values:
+              values: ["valid", "rejected", "duplicate"]
+
+  - name: stg_transactions
+    description: "Clean, deduplicated, valid transactions — the marts build on this."
+    columns:
+      - name: transaction_id
+        tests:
+          - not_null
+          - unique
+      - name: currency
+        tests:
+          - not_null
+          - accepted_values:
+              values: ["EUR", "USD", "GBP", "JPY", "VND", "TWD"]
+      - name: amount
+        tests:
+          - not_null
+      - name: account_id
+        tests:
+          - not_null
+
+  - name: stg_fx_rates
+    description: "Daily FX rate per 1 EUR, one row per (rate_date, currency)."
+    columns:
+      - name: rate_per_eur
+        tests:
+          - not_null
+
+  - name: stg_accounts
+    description: "Account master, one row per account."
+    columns:
+      - name: account_id
+        tests:
+          - not_null
+          - unique
+      - name: account_tier
+        tests:
+          - accepted_values:
+              values: ["BASIC", "PLUS", "PREMIUM"]

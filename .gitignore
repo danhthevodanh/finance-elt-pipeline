@@ -1,0 +1,26 @@
+# Warehouse and generated data
+data/*.duckdb
+data/*.duckdb.wal
+
+# dbt
+dbt/finance/target/
+dbt/finance/dbt_packages/
+dbt/finance/logs/
+logs/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+
+# Secrets — never commit real credentials
+.env
+
+# OS
+.DS_Store
+
+# Report charts and the workflow diagram are committed as SVG (text) so the README
+# renders on GitHub. The PNG copies are regenerated locally and not committed.
+docs/images/*.png

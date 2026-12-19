@@ -1,0 +1,9 @@
+[project]
+name = "finance-elt-pipeline"
+version = "1.0.0"
+description = "Idempotent daily ELT pipeline for multi-currency financial transactions (Python + dbt + DuckDB)."
+requires-python = ">=3.10"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
