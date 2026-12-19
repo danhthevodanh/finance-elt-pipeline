@@ -56,6 +56,7 @@ jobs:
     # Separate job: Airflow is a heavy install and is pinned with its official
     # constraints file, so it gets its own environment.
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     env:
       DO_NOT_TRACK: "1"
       AIRFLOW_VERSION: "3.4.1"
@@ -76,4 +77,4 @@ jobs:
           pip check
 
       - name: DAG integrity + end-to-end runs (backfill, re-run, bad data)
-        run: pytest -q -m airflow -o addopts=""
+        run: pytest -vv -s --durations=0 -m airflow -o addopts=""

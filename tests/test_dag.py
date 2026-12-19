@@ -93,20 +93,30 @@ def airflow_env(tmp_path_factory) -> dict[str, str]:
         DO_NOT_TRACK="1",
     )
     for cmd in (["airflow", "db", "migrate"], ["airflow", "dags", "reserialize"]):
-        subprocess.run(cmd, env=env, check=True, capture_output=True, text=True)
+        run(cmd, env, check=True)
     return env
+
+
+def run(cmd: list[str], env: dict[str, str], timeout: int = 300,
+        check: bool = False) -> subprocess.CompletedProcess:
+    """subprocess.run with a hard timeout; on timeout, fail with the log so far
+    instead of hanging the CI job."""
+    try:
+        return subprocess.run(cmd, env=env, capture_output=True, text=True,
+                              timeout=timeout, check=check, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired as exc:
+        out = (exc.stdout or b"")
+        out = out.decode(errors="replace") if isinstance(out, bytes) else out
+        pytest.fail(f"{' '.join(cmd)} timed out after {timeout}s; last output:\n{out[-4000:]}")
 
 
 def dags_test(env: dict[str, str], day: str) -> tuple[int, dict[str, str], str]:
     """Run the DAG for `day`; return (exit code, {task_id: state}, log)."""
-    proc = subprocess.run(["airflow", "dags", "test", "finance_elt", day],
-                          env=env, capture_output=True, text=True)
+    proc = run(["airflow", "dags", "test", "finance_elt", day], env)
     log = proc.stdout + proc.stderr
     run_id = re.search(r"run_id=(manual__[^,\s]+)", log).group(1)
-    out = subprocess.run(
-        ["airflow", "tasks", "states-for-dag-run", "finance_elt", run_id, "--output", "json"],
-        env=env, capture_output=True, text=True, check=True,
-    ).stdout
+    out = run(["airflow", "tasks", "states-for-dag-run", "finance_elt", run_id,
+               "--output", "json"], env, check=True).stdout
     states = {row["task_id"]: row["state"] for row in json.loads(out[out.index("["):])}
     return proc.returncode, states, log
 
