@@ -7,5 +7,8 @@ requires-python = ">=3.10"
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
-markers = ["integration: runs dbt against a copy of the built warehouse (needs `make demo` first)"]
-addopts = "-m 'not integration'"
+markers = [
+  "integration: runs dbt against a copy of the built warehouse (needs `make demo` first)",
+  "airflow: needs Apache Airflow installed (own CI job)",
+]
+addopts = "-m 'not integration and not airflow'"

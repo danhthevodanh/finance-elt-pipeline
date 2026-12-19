@@ -6,8 +6,8 @@ enforces data-quality rules, reconciles every row, converts amounts to a base
 currency, and publishes a small analytics layer plus a report.
 
 The whole thing runs on a laptop with **one command and no infrastructure**
-(`make demo`), and an **optional Airflow** setup is included for running it under
-a real scheduler.
+(`make demo`), and an **optional Airflow 3** setup runs the same steps one day at
+a time under a real scheduler, with backfill, alerts and tests of its own.
 
 > Portfolio project. All data is **synthetic** — generated locally — so there are
 > no licensing or privacy concerns. See *Data sources & licence* below.
@@ -25,9 +25,11 @@ is six steps.
 2. **Ingest transactions** — generate multi-currency transactions with
    data-quality defects injected on purpose (duplicates, null currency, null or
    non-positive amount). Both feeds land in the **`raw`** schema exactly as
-   received, with `ingested_at` and `source_name` for lineage. The load is
-   **idempotent**: re-running a batch date deletes that date first, then reloads,
-   so a re-run can never double-count.
+   received, with `ingested_at` and `source_name` for lineage. A batch is **one
+   calendar day**: loading day D takes that day's transactions and rates and
+   first deletes anything an earlier run loaded for D, so re-running a day
+   replaces it and a backfill adds each day exactly once. (`make demo` loads the
+   whole two-month window in one call, which is equivalent to loading each day.)
 3. **Stage & classify** — in `staging`, cast types and tag every row as **valid /
    rejected / duplicate**. The clean feed (`stg_transactions`) is the deduplicated,
    valid rows only.
@@ -85,10 +87,13 @@ Requirements: Python 3.10+. No database server, no API key — DuckDB is an
 in-process file and FX rates fall back to a deterministic synthetic series when
 offline. To try the live FX source, drop `--offline` (`python -m pipeline.run`).
 
-Optional — run under Airflow:
+Optional — run under Airflow 3 (see *Running under Airflow* below):
 
 ```bash
-docker compose up          # open http://localhost:8080, trigger the finance_elt DAG
+docker compose up -d
+docker compose logs airflow | grep -i password      # admin password for http://localhost:8080
+docker compose exec airflow airflow backfill create --dag-id finance_elt \
+    --from-date 2026-10-01 --to-date 2026-11-30     # load the history, one day per run
 ```
 
 ## Tools, and why
@@ -98,18 +103,20 @@ docker compose up          # open http://localhost:8080, trigger the finance_elt
 | **DuckDB** | In-process analytical warehouse; the repo runs on any machine with zero setup. A `profiles.yml` switch is all it takes to point dbt at Postgres/BigQuery instead. |
 | **dbt** | Industry-standard transform layer: models as SQL, built-in tests, lineage, and snapshots for SCD2 — far more defensible in review than hand-written SQL scripts. |
 | **Faker + fixed seed** | Synthetic data avoids licensing/privacy issues and lets defects be injected on purpose, so the data-quality and reconciliation steps have real work to do — reproducibly. |
-| **Airflow (optional)** | Shows the same tasks orchestrated by a real scheduler, with retries and backfill, without forcing Docker on a reviewer. |
+| **Airflow 3 (optional)** | Runs the same steps one day at a time under a real scheduler, with retries, failure alerts and backfill, without forcing Docker on a reviewer. |
 | **Plain Python runner** | `pipeline/run.py` runs the identical three steps with no infrastructure, so there is one implementation of the logic, not two. |
 
 ## Design decisions & trade-offs
 
-- **Idempotency by delete-and-reload per batch date.** Re-running a day first
-  deletes that day's raw rows, then re-inserts — running the pipeline twice can
-  never double-count. Simple to reason about for a daily feed; for very large
-  feeds you would switch to a MERGE/upsert on a natural key.
-- **DuckDB over Postgres + Airflow as the default.** The priority was a repo a
-  reviewer can actually run in 30 seconds. Postgres + Airflow is included as the
-  optional path rather than the default so the project isn't gated behind Docker.
+- **Idempotency by delete-and-reload per day.** Each batch is one calendar day;
+  re-running a day first deletes that day's raw rows, then re-inserts — running
+  the pipeline twice can never double-count, and a backfill adds each day once.
+  Simple to reason about for a daily feed; for very large feeds you would switch
+  to a MERGE/upsert on a natural key.
+- **DuckDB and a plain runner as the default, Airflow optional.** The priority
+  was a repo a reviewer can actually run in 30 seconds, so the project isn't
+  gated behind Docker; the Airflow setup is there to show the same steps under a
+  real scheduler.
 - **Fixed-precision money (`DECIMAL(18,2)`), never floats.** Avoids the classic
   rounding errors in financial data. Amounts are generated in each currency's own
   units (a VND payment is in millions) so EUR conversion never rounds to zero.
@@ -126,8 +133,9 @@ docker compose up          # open http://localhost:8080, trigger the finance_elt
 | Warehouse | **DuckDB** (default) | Postgres / BigQuery / Snowflake | DuckDB needs no server, so the repo runs anywhere in seconds; a one-line `profiles.yml` change points dbt at a cloud warehouse when needed. |
 | Transform tool | **dbt** | Hand-written SQL scripts / pandas | dbt gives tests, lineage, snapshots and reproducible runs out of the box — far more defensible than ad-hoc scripts, and reviewers recognise it. |
 | Big-data engines | **none** | Spark / Kafka | At this data size they add operational weight and hide the logic; a reviewer could not run the project in a minute. Overkill is a real anti-pattern. |
-| Idempotency | **delete + reload per batch date** | append-only, or MERGE on a key | Simplest correct option for a daily feed; MERGE is the next step once volume or late-arriving updates demand it. |
+| Idempotency | **delete + reload per day** | append-only, or MERGE on a key | Simplest correct option for a daily feed; MERGE is the next step once volume or late-arriving updates demand it. |
 | Orchestration | **plain runner by default, Airflow optional** | Airflow required | Not forcing Docker on a reviewer keeps the project runnable; Airflow is there to show the same tasks under a real scheduler. |
+| dbt inside Airflow | **BashOperator, dbt split in two tasks** | Astronomer Cosmos (one Airflow task per dbt model) | Cosmos adds per-model visibility but starts a dbt process per model, and DuckDB allows one writer, so model tasks couldn't run in parallel anyway. Two tasks still make the quality gates visible on their own in the UI. |
 | Data | **synthetic (Faker, fixed seed)** | a real public dataset | Synthetic data sidesteps licence/privacy issues and lets defects be injected on purpose and reproducibly. |
 | Data-quality tooling | **dbt-native** (unit tests, model contracts, severity-tagged tests) | Great Expectations / Soda Core | Everything already lives in dbt, so the checks sit next to the SQL they protect and run in the same `dbt build`; a second framework would duplicate config and add a dependency for no new capability at this size. |
 | Where the gates hang | **on staging** | on the reporting view | A test only blocks the models *downstream* of what it reads. Gates on staging make dbt skip the marts when they fail; gates on a report view would fail the build but let the bad day reach the fact table first. |
@@ -155,10 +163,10 @@ finance-elt-pipeline/
 ├── dbt/finance/        # staging, marts (star schema), quality, snapshot, tests
 ├── pipeline/run.py     # end-to-end runner (ingest -> dbt -> report)
 ├── pipeline/dq_summary.py  # data-quality summary for CI / the terminal
-├── dags/               # optional Airflow DAG (same three steps)
+├── dags/               # optional Airflow 3 DAG: ingest -> gates -> publish -> report
 ├── dashboard/          # static report (matplotlib) + optional Streamlit app
 ├── dbt/finance/tests/quality_gate/  # threshold-based quality gates
-├── tests/              # pytest: generator invariants + negative tests for the gates
+├── tests/              # pytest: generator invariants, negative tests for the gates, DAG tests
 ├── docs/images/        # charts regenerated on each run
 └── .github/workflows/  # CI: tests + full pipeline on every push
 ```
@@ -251,6 +259,46 @@ catching anything the dbt checks above don't. Great Expectations or Soda earn
 their place when the data being validated never passes through dbt (raw files,
 streams, other teams' tables).
 
+## Running under Airflow (extension)
+
+The DAG runs the pipeline **one day at a time** on Airflow 3.4 (pinned), with the
+quality gates as their own task so a bad delivery is visible in the UI as
+"gates failed" and nothing downstream starts.
+
+![Airflow DAG](docs/images/airflow-dag.svg)
+
+| Setting | Value | Why |
+| --- | --- | --- |
+| Batch date | `{{ ds }}` | ingestion loads exactly that day (delete + insert) |
+| `max_active_runs` | 1 | DuckDB allows one writer; runs, including backfill runs, go one after another instead of fighting for the lock |
+| `catchup` | off | history is loaded deliberately with `airflow backfill create`, not by accident when the DAG is unpaused |
+| Retries | 2, exponential backoff, on every task **except the gate task** (0) | retries are for transient errors; a failed quality gate is a data problem, and retrying it only delays the alert |
+| `execution_timeout` | 30 min per task | a hung task fails instead of blocking the single run slot forever |
+| `on_failure_callback` | log + optional webhook | one-line alert (task, batch date, try, error); posted to `ALERT_WEBHOOK_URL` (Slack-compatible) if set |
+
+dbt is split with two named selectors in `dbt/finance/selectors.yml`:
+`staging_and_gates` (22 nodes) and `publish` (30 nodes). A test asserts that
+together they are exactly a full `dbt build`: no node twice, none missed.
+
+**How it is tested** (`tests/test_dag.py`, its own CI job with Airflow
+installed from the official constraints file):
+
+| Test | Checks |
+| --- | --- |
+| DAG integrity (6) | imports cleanly on Airflow 3; one chain of four tasks; one active run; catchup off; no retries on the gate task; every task has a timeout and the failure callback |
+| 3-day backfill | `airflow dags test` on an empty warehouse, three consecutive days: every task succeeds and each day's raw row count equals the source's |
+| re-run one day | row counts and the fact table are unchanged (idempotent) |
+| corrupted day | an earlier day loses the currency on 20% of rows; the next run fails at `dbt_staging_and_gates` on the first try, `dbt_publish` and `build_report` are `upstream_failed`, and the alert fires |
+
+**A real bug these tests found.** The original loader tagged the *whole*
+two-month feed with the batch date. Re-running the same date was safe, but
+loading a second date, which is exactly what a backfill or a normal second day
+does, loaded every row again. The DAG's own docstring said backfill was safe.
+Reproduced by hand first: after one extra date, all 61 days failed the
+error-rate gate (the gate did its job and nothing was published). The loader
+now loads only the requested day (or range), the full run still produces the
+same numbers as before to the cent, and the backfill test keeps it that way.
+
 ## Limitations & next steps
 
 - Data is synthetic and FX movement is a smooth synthetic series; the live source
@@ -259,6 +307,10 @@ streams, other teams' tables).
   incremental models for the fact table.
 - The anomaly rule (large transactions) is a simple threshold; a real system would
   use per-account baselines.
+- The Docker setup is single-container `airflow standalone`, fine for a demo; a
+  production deployment would run the scheduler, API server and workers
+  separately, keep Airflow's metadata in Postgres, and bake dependencies into an
+  image instead of installing them at start-up.
 
 ## Data sources & licence
 
@@ -274,4 +326,5 @@ streams, other teams' tables).
 portfolio pipelines (e.g. the common "Python + dbt ELT into star-schema marts with
 data tests, example data only" pattern) and followed that structure rather than
 inventing a new one; chose DuckDB + an optional Airflow layer as the best fit for a
-runnable, reviewable portfolio project.
+runnable, reviewable portfolio project. For the Airflow layer, compared running
+dbt through Astronomer Cosmos with a plain BashOperator (see the table above).

@@ -1,10 +1,11 @@
-.PHONY: help install demo ingest build report test test-sql test-gates test-negative dq clean dbt-docs
+.PHONY: help install demo ingest build report test test-sql test-gates test-negative test-airflow dq clean dbt-docs
 
 # Absolute path to the DuckDB warehouse, shared by every step.
 export WAREHOUSE_PATH := $(CURDIR)/data/warehouse.duckdb
 export DBT_PROFILES_DIR := $(CURDIR)/dbt/finance
 export DO_NOT_TRACK := 1
 
+START_DATE ?= 2026-10-01
 BATCH_DATE ?= 2026-11-30
 
 help:
@@ -18,6 +19,7 @@ help:
 	@echo "  make test-sql  dbt unit tests only (SQL logic on hand-written rows)"
 	@echo "  make test-gates  Data-quality gates only"
 	@echo "  make test-negative  Inject incidents, check each gate catches its own"
+	@echo "  make test-airflow  DAG tests (needs Apache Airflow installed)"
 	@echo "  make dq        Print the data-quality summary of the last dbt run"
 	@echo "  make clean     Delete the warehouse and generated artifacts"
 
@@ -26,10 +28,10 @@ install:
 
 # One command, no infrastructure: synthetic FX, DuckDB warehouse, charts.
 demo:
-	python -m pipeline.run --batch-date $(BATCH_DATE) --offline
+	python -m pipeline.run --start-date $(START_DATE) --batch-date $(BATCH_DATE) --offline
 
 ingest:
-	python -m ingestion.load_raw --batch-date $(BATCH_DATE) --offline
+	python -m ingestion.load_raw --start-date $(START_DATE) --batch-date $(BATCH_DATE) --offline
 
 build:
 	cd dbt/finance && dbt build
@@ -49,6 +51,9 @@ test-gates:
 
 test-negative:
 	pytest -q -m integration -o addopts=""
+
+test-airflow:
+	pytest -q -m airflow -o addopts=""
 
 dq:
 	python -m pipeline.dq_summary
