@@ -90,6 +90,7 @@ def airflow_env(tmp_path_factory) -> dict[str, str]:
         AIRFLOW__CORE__LOAD_EXAMPLES="false",
         PROJECT_DIR=str(PROJECT_ROOT),
         WAREHOUSE_PATH=str(home / "warehouse.duckdb"),
+        REPORT_DIR=str(home / "report"),  # never overwrite the committed charts
         DO_NOT_TRACK="1",
     )
     for cmd in (["airflow", "db", "migrate"], ["airflow", "dags", "reserialize"]):
@@ -144,6 +145,7 @@ def test_backfill_loads_each_day_exactly_once(airflow_env):
     for day in BACKFILL:
         code, states, _ = dags_test(airflow_env, day)
         assert code == 0 and set(states.values()) == {"success"}, (day, states)
+    assert (Path(airflow_env["REPORT_DIR"]) / "metrics.md").exists(), "report not written"
 
     expected = expected_rows_per_day()
     assert rows_per_day(airflow_env) == {d: expected[d] for d in BACKFILL}

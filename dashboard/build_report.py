@@ -7,6 +7,7 @@ version lives in dashboard/app.py.
 """
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import duckdb
@@ -16,8 +17,12 @@ matplotlib.use("Agg")  # headless: no display needed
 import matplotlib.pyplot as plt  # noqa: E402
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-WAREHOUSE_PATH = PROJECT_ROOT / "data" / "warehouse.duckdb"
-IMAGES_DIR = PROJECT_ROOT / "docs" / "images"
+# Same convention as the loader and dbt: WAREHOUSE_PATH wins, else the default file.
+WAREHOUSE_PATH = Path(os.environ.get("WAREHOUSE_PATH", PROJECT_ROOT / "data" / "warehouse.duckdb"))
+# REPORT_DIR lets a test run (or a scheduler) write somewhere other than the
+# committed docs/ folder, so a run on test data never overwrites the README charts.
+REPORT_DIR = Path(os.environ.get("REPORT_DIR", PROJECT_ROOT / "docs"))
+IMAGES_DIR = REPORT_DIR / "images"
 
 
 def _con() -> duckdb.DuckDBPyConnection:
@@ -105,7 +110,7 @@ def write_metrics(con: duckdb.DuckDBPyConnection) -> None:
         f"- Fact rows: **{fct_rows:,}**",
         f"- Total converted volume: **€{total_eur:,.2f}**",
     ]
-    (PROJECT_ROOT / "docs" / "metrics.md").write_text("\n".join(lines) + "\n")
+    (REPORT_DIR / "metrics.md").write_text("\n".join(lines) + "\n")
     print("\n".join(lines))
 
 

@@ -6,12 +6,13 @@ the static report in build_report.py is the version the CI and README rely on.
 """
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import duckdb
 import streamlit as st
 
-WAREHOUSE_PATH = Path(__file__).resolve().parents[1] / "data" / "warehouse.duckdb"
+WAREHOUSE_PATH = Path(os.environ.get("WAREHOUSE_PATH", Path(__file__).resolve().parents[1] / "data" / "warehouse.duckdb"))
 
 
 @st.cache_data
