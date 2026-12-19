@@ -75,6 +75,10 @@ make demo                           # ingest -> dbt build -> charts
 
 # 3. run just the tests
 make test                           # pytest + dbt tests
+make test-sql                       # dbt unit tests: SQL logic on hand-written rows
+make test-gates                     # data-quality gates only
+make test-negative                  # inject incidents, check each gate catches its own
+make dq                             # data-quality summary of the last run
 ```
 
 Requirements: Python 3.10+. No database server, no API key — DuckDB is an
@@ -125,6 +129,8 @@ docker compose up          # open http://localhost:8080, trigger the finance_elt
 | Idempotency | **delete + reload per batch date** | append-only, or MERGE on a key | Simplest correct option for a daily feed; MERGE is the next step once volume or late-arriving updates demand it. |
 | Orchestration | **plain runner by default, Airflow optional** | Airflow required | Not forcing Docker on a reviewer keeps the project runnable; Airflow is there to show the same tasks under a real scheduler. |
 | Data | **synthetic (Faker, fixed seed)** | a real public dataset | Synthetic data sidesteps licence/privacy issues and lets defects be injected on purpose and reproducibly. |
+| Data-quality tooling | **dbt-native** (unit tests, model contracts, severity-tagged tests) | Great Expectations / Soda Core | Everything already lives in dbt, so the checks sit next to the SQL they protect and run in the same `dbt build`; a second framework would duplicate config and add a dependency for no new capability at this size. |
+| Where the gates hang | **on staging** | on the reporting view | A test only blocks the models *downstream* of what it reads. Gates on staging make dbt skip the marts when they fail; gates on a report view would fail the build but let the bad day reach the fact table first. |
 
 ## What the report shows
 
@@ -148,9 +154,11 @@ finance-elt-pipeline/
 ├── ingestion/          # FX + synthetic transaction generators, raw loader
 ├── dbt/finance/        # staging, marts (star schema), quality, snapshot, tests
 ├── pipeline/run.py     # end-to-end runner (ingest -> dbt -> report)
+├── pipeline/dq_summary.py  # data-quality summary for CI / the terminal
 ├── dags/               # optional Airflow DAG (same three steps)
 ├── dashboard/          # static report (matplotlib) + optional Streamlit app
-├── tests/              # pytest for the generator invariants
+├── dbt/finance/tests/quality_gate/  # threshold-based quality gates
+├── tests/              # pytest: generator invariants + negative tests for the gates
 ├── docs/images/        # charts regenerated on each run
 └── .github/workflows/  # CI: tests + full pipeline on every push
 ```
@@ -172,8 +180,76 @@ A small star schema in the `marts` layer:
   staging vs marts row count and original-currency total — all must be 0.
 - **Unit tests** (pytest): the generator's reconciliation identity, that defects
   are actually injected, and that a fixed seed is reproducible.
-- **CI**: GitHub Actions runs pytest, the full pipeline, and `dbt test` on every
-  push, and uploads the charts as an artifact.
+- **Unit tests** (dbt), **model contracts**, **quality gates** and **negative
+  tests**: see *Testing the pipeline itself* below.
+- **CI**: GitHub Actions runs pytest, the full pipeline (`dbt build`, which
+  includes every check above), the negative tests and a data-quality summary on
+  every push and pull request, and uploads the charts and dbt results.
+
+## Testing the pipeline itself (extension)
+
+Data tests prove *today's data* is fine. This extension adds the other half a
+QA engineer would ask for: tests that prove the **transform logic** is right,
+that the **output shape** can't drift, that **bad deliveries are stopped before
+publication**, and — the part most pipelines skip — that **each of those checks
+actually fires** when its incident happens.
+
+![Testing layers](docs/images/quality-gates.svg)
+
+| Layer | What it guards against | Where |
+| --- | --- | --- |
+| **dbt unit tests** (5) | wrong SQL logic: a CASE branch in the wrong order, converting with another day's FX rate, rounding | `dbt/finance/models/_unit_tests.yml` |
+| **Model contracts** | a renamed or re-typed column silently breaking reports | `config.contract.enforced` in `models/marts/_marts.yml` |
+| **Quality gates** (4) | a broken or partial delivery being published | `dbt/finance/tests/quality_gate/` |
+| **Negative tests** (6) | a gate that never fires — i.e. a check that only *looks* like protection | `tests/test_quality_gates.py` |
+| **CI** | any of the above reaching `main` | `.github/workflows/ci.yml` |
+
+**Quality gates and their thresholds** (normal days run 4–6% because defects are
+injected on purpose; thresholds are dbt `vars`, so they can be tuned per run):
+
+| Gate | Severity | Fires when |
+| --- | --- | --- |
+| `gate_error_rate_warn` | warn | a day's error rate (rejected + duplicate) is above 7% |
+| `gate_error_rate_max` | **error** | a day's error rate is above 10% |
+| `gate_daily_volume_not_collapsed` | **error** | a day has under 50% of the median day's rows (partial delivery) |
+| `gate_every_transaction_has_an_fx_rate` | **error** | a valid transaction has no FX rate for its own date — which the fact table's inner join would otherwise drop silently |
+
+**Negative tests — each injects one incident into a copy of the warehouse:**
+
+| Incident | Expected and verified |
+| --- | --- |
+| clean data | every check passes |
+| 20% of one day loses its currency | `gate_error_rate_max` fails, fact table **not** rebuilt |
+| one day drifts to ~8.5% errors | `gate_error_rate_warn` warns, build still green |
+| FX feed skips USD for one day | FX gate fails, fact table and reports skipped |
+| only ~20% of one day's file arrives | volume gate fails, fact table **not** rebuilt |
+| 20 rows re-delivered | build green, fact row count unchanged (deduplicated) |
+
+Two things these tests caught while building them, both now fixed:
+
+- The first version hung the error-rate and volume gates on the reporting view.
+  They failed correctly — but the fact table, which isn't downstream of that
+  view, had already been rebuilt with the bad day. Moving the gates onto
+  staging (via the `daily_quality()` macro) makes dbt skip everything
+  downstream instead. The negative tests now assert `fct_transactions` is
+  *skipped*, not just that something went red.
+- The unit tests were mutation-checked once: changing `amount <= 0` to
+  `amount < 0`, or multiplying by the rate instead of dividing, makes the
+  matching unit tests fail.
+
+Every CI run (and every pull-request check) ends with a **data-quality summary**
+— gate results plus the five worst days — written to the GitHub job summary by
+`pipeline/dq_summary.py`. To make CI actually block merges, mark the `pipeline`
+check as required in the repository's branch protection settings.
+
+**Why dbt-native instead of Great Expectations or Soda:** the transforms, tests
+and lineage already live in dbt, and since dbt 1.8 it covers all three layers
+this project needs — unit tests for logic, contracts for shape, data tests with
+`warn` / `error` severity for content. Adding a second framework would mean a
+second config format and a second place to look when something fails, without
+catching anything the dbt checks above don't. Great Expectations or Soda earn
+their place when the data being validated never passes through dbt (raw files,
+streams, other teams' tables).
 
 ## Limitations & next steps
 

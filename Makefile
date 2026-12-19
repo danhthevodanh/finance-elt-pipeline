@@ -1,4 +1,4 @@
-.PHONY: help install demo ingest build report test clean dbt-docs
+.PHONY: help install demo ingest build report test test-sql test-gates test-negative dq clean dbt-docs
 
 # Absolute path to the DuckDB warehouse, shared by every step.
 export WAREHOUSE_PATH := $(CURDIR)/data/warehouse.duckdb
@@ -15,6 +15,10 @@ help:
 	@echo "  make build     Run dbt (models, snapshot, tests)"
 	@echo "  make report    Rebuild the report charts"
 	@echo "  make test      Run pytest + dbt tests"
+	@echo "  make test-sql  dbt unit tests only (SQL logic on hand-written rows)"
+	@echo "  make test-gates  Data-quality gates only"
+	@echo "  make test-negative  Inject incidents, check each gate catches its own"
+	@echo "  make dq        Print the data-quality summary of the last dbt run"
 	@echo "  make clean     Delete the warehouse and generated artifacts"
 
 install:
@@ -36,6 +40,18 @@ report:
 test:
 	pytest -q
 	cd dbt/finance && dbt test
+
+test-sql:
+	cd dbt/finance && dbt test --select "test_type:unit"
+
+test-gates:
+	cd dbt/finance && dbt test --select "tag:quality_gate"
+
+test-negative:
+	pytest -q -m integration -o addopts=""
+
+dq:
+	python -m pipeline.dq_summary
 
 dbt-docs:
 	cd dbt/finance && dbt docs generate && dbt docs serve

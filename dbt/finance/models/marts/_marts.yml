@@ -3,44 +3,102 @@ version: 2
 models:
   - name: fct_transactions
     description: "One row per valid transaction, with the EUR-converted amount."
+    # Data contract: dbt checks the built table's column names and types against
+    # this list at build time and stops the build on any mismatch, so a renamed
+    # or re-typed column can't silently break reports downstream.
+    config:
+      contract:
+        enforced: true
     columns:
       - name: transaction_id
+        data_type: varchar
+        constraints:
+          - type: not_null
         tests:
           - not_null
           - unique
       - name: account_id
+        data_type: varchar
+        constraints:
+          - type: not_null
         tests:
           - not_null
           - relationships:
-              to: ref('dim_account')
-              field: account_id
-      - name: currency
-        tests:
-          - relationships:
-              to: ref('dim_currency')
-              field: currency_code
+              arguments:
+                to: ref('dim_account')
+                field: account_id
       - name: txn_date
+        data_type: date
+        constraints:
+          - type: not_null
         tests:
           - relationships:
-              to: ref('dim_date')
-              field: date_day
+              arguments:
+                to: ref('dim_date')
+                field: date_day
+      - name: currency
+        data_type: varchar
+        constraints:
+          - type: not_null
+        tests:
+          - relationships:
+              arguments:
+                to: ref('dim_currency')
+                field: currency_code
+      - name: txn_type
+        data_type: varchar
+      - name: merchant
+        data_type: varchar
+      - name: amount_original
+        data_type: decimal(18,2)
+        constraints:
+          - type: not_null
+      - name: rate_per_eur
+        data_type: double
+        constraints:
+          - type: not_null
       - name: amount_eur
+        data_type: decimal(18,2)
+        constraints:
+          - type: not_null
         tests:
           - not_null
 
   - name: dim_account
+    config:
+      contract:
+        enforced: true
     columns:
       - name: account_id
+        data_type: varchar
+        constraints:
+          - type: not_null
         tests:
           - not_null
           - unique
+      - name: customer_name
+        data_type: varchar
+      - name: country
+        data_type: varchar
+      - name: account_tier
+        data_type: varchar
+      - name: opened_date
+        data_type: date
 
   - name: dim_currency
+    config:
+      contract:
+        enforced: true
     columns:
       - name: currency_code
+        data_type: varchar
+        constraints:
+          - type: not_null
         tests:
           - not_null
           - unique
+      - name: is_base_currency
+        data_type: boolean
 
   - name: dim_date
     columns:
@@ -48,3 +106,8 @@ models:
         tests:
           - not_null
           - unique
+
+  - name: rpt_data_quality_daily
+    description: >
+      Daily valid / rejected / duplicate counts and the error rate. The
+      quality-gate tests in tests/quality_gate/ read this model.

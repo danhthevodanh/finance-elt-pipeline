@@ -29,3 +29,14 @@ models:
 snapshots:
   finance:
     +target_schema: snapshots
+
+# Data-quality gate thresholds (overridable per run: dbt build --vars '{...}').
+# Normal days run ~4-6% (defects are injected on purpose), so:
+#   warn  above 7%  -> visible in the run summary, build still passes
+#   error above 10% -> the build fails and nothing downstream is published
+vars:
+  dq_error_rate_warn_pct: 7
+  dq_error_rate_max_pct: 10
+  # A day whose row count falls below this share of the median day is treated
+  # as a partial / failed delivery rather than a quiet day.
+  dq_min_volume_ratio: 0.5

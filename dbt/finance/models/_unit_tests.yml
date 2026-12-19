@@ -1,0 +1,91 @@
+# dbt unit tests (dbt >= 1.8): each one feeds a model a few hand-written input
+# rows and compares its output with the expected rows. They check the SQL
+# logic itself, before any real data is involved, so a wrong CASE branch or a
+# wrong join fails in CI in seconds instead of corrupting a day's numbers.
+#
+# Run only these:  dbt test --select "test_type:unit"
+
+unit_tests:
+
+  - name: classify_duplicate_wins_over_every_other_rule
+    description: >
+      A re-delivered row is a duplicate even if it is also invalid, and the
+      first delivery keeps its own status. Order of the CASE branches matters
+      for the raw = valid + rejected + duplicate reconciliation.
+    model: stg_transactions_classified
+    given:
+      - input: source('raw', 'raw_transactions')
+        rows:
+          - {transaction_id: T1, currency: EUR, amount: 10.0, ingested_at: "2026-11-01 08:00:00"}
+          - {transaction_id: T1, currency: null, amount: -5.0, ingested_at: "2026-11-01 09:00:00"}
+    expect:
+      rows:
+        - {transaction_id: T1, occurrence_no: 1, record_status: valid, reject_reason: null}
+        - {transaction_id: T1, occurrence_no: 2, record_status: duplicate, reject_reason: duplicate_transaction_id}
+
+  - name: classify_each_reject_reason
+    description: "Every data-quality rule maps to its own, specific reject reason."
+    model: stg_transactions_classified
+    given:
+      - input: source('raw', 'raw_transactions')
+        rows:
+          - {transaction_id: OK,   currency: USD, amount: 0.01,  ingested_at: "2026-11-01 08:00:00"}
+          - {transaction_id: NOCU, currency: null, amount: 10.0, ingested_at: "2026-11-01 08:00:00"}
+          - {transaction_id: NOAM, currency: USD, amount: null,  ingested_at: "2026-11-01 08:00:00"}
+          - {transaction_id: ZERO, currency: USD, amount: 0.0,   ingested_at: "2026-11-01 08:00:00"}
+          - {transaction_id: NEG,  currency: USD, amount: -3.5,  ingested_at: "2026-11-01 08:00:00"}
+    expect:
+      rows:
+        - {transaction_id: OK,   record_status: valid,    reject_reason: null}
+        - {transaction_id: NOCU, record_status: rejected, reject_reason: null_currency}
+        - {transaction_id: NOAM, record_status: rejected, reject_reason: null_amount}
+        - {transaction_id: ZERO, record_status: rejected, reject_reason: non_positive_amount}
+        - {transaction_id: NEG,  record_status: rejected, reject_reason: non_positive_amount}
+
+  - name: fx_staging_keeps_newest_rate_after_a_reload
+    description: "An idempotent re-run reloads a rate; the newest delivery wins."
+    model: stg_fx_rates
+    given:
+      - input: source('raw', 'raw_fx_rates')
+        rows:
+          - {rate_date: "2026-11-01", currency: USD, rate_per_eur: 1.05, source: synthetic, ingested_at: "2026-11-01 08:00:00"}
+          - {rate_date: "2026-11-01", currency: USD, rate_per_eur: 1.10, source: synthetic, ingested_at: "2026-11-02 08:00:00"}
+    expect:
+      rows:
+        - {rate_date: "2026-11-01", currency: USD, rate_per_eur: 1.10}
+
+  - name: fact_converts_with_the_rate_of_its_own_date
+    description: >
+      amount_eur = amount / rate_per_eur, using the rate of the transaction's
+      own date (never another day's), rounded to cents.
+    model: fct_transactions
+    given:
+      - input: ref('stg_transactions')
+        rows:
+          - {transaction_id: A, account_id: X, txn_date: "2026-11-01", currency: USD, amount: 110.00}
+          - {transaction_id: B, account_id: X, txn_date: "2026-11-02", currency: USD, amount: 110.00}
+          - {transaction_id: C, account_id: X, txn_date: "2026-11-01", currency: VND, amount: 2750000.00}
+      - input: ref('stg_fx_rates')
+        rows:
+          - {rate_date: "2026-11-01", currency: USD, rate_per_eur: 1.10}
+          - {rate_date: "2026-11-02", currency: USD, rate_per_eur: 1.00}
+          - {rate_date: "2026-11-01", currency: VND, rate_per_eur: 27500.0}
+    expect:
+      rows:
+        - {transaction_id: A, amount_original: 110.00, amount_eur: 100.00}
+        - {transaction_id: B, amount_original: 110.00, amount_eur: 110.00}
+        - {transaction_id: C, amount_original: 2750000.00, amount_eur: 100.00}
+
+  - name: fact_rounds_eur_amount_to_cents
+    model: fct_transactions
+    given:
+      - input: ref('stg_transactions')
+        rows:
+          - {transaction_id: R, account_id: X, txn_date: "2026-11-01", currency: GBP, amount: 10.00}
+      - input: ref('stg_fx_rates')
+        rows:
+          - {rate_date: "2026-11-01", currency: GBP, rate_per_eur: 0.86}
+    expect:
+      rows:
+        # 10 / 0.86 = 11.6279... -> 11.63
+        - {transaction_id: R, amount_eur: 11.63}

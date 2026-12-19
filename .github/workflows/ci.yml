@@ -1,5 +1,8 @@
 name: ci
 
+# Runs on every push to main and on every pull request. Make the `pipeline`
+# check required in branch protection (Settings -> Branches) and a PR that
+# breaks a transform, a contract or a quality gate cannot be merged.
 on:
   push:
     branches: [main]
@@ -23,18 +26,28 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Unit tests (generator invariants)
+      - name: Unit tests (Python generator invariants)
         run: pytest -q
 
       - name: Run pipeline end to end (offline)
+        # dbt build inside this step runs, in DAG order: dbt unit tests on the
+        # SQL logic, model contracts, schema tests, quality gates and the
+        # reconciliation tests. Any error stops the build.
         run: python -m pipeline.run --batch-date 2026-11-30 --offline
 
-      - name: dbt tests (data quality + reconciliation)
-        working-directory: dbt/finance
-        run: dbt test
+      - name: Negative tests (each gate must catch its incident)
+        run: pytest -q -m integration -o addopts=""
 
-      - name: Upload report charts
+      - name: Data-quality summary
+        if: always()
+        run: python -m pipeline.dq_summary
+
+      - name: Upload report charts and dbt results
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: report-charts
-          path: docs/images/*.png
+          name: report-and-dbt-results
+          path: |
+            docs/images/*.svg
+            dbt/finance/target/run_results.json
+          if-no-files-found: ignore

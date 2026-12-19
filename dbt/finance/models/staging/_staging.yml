@@ -7,7 +7,8 @@ models:
       - name: record_status
         tests:
           - accepted_values:
-              values: ["valid", "rejected", "duplicate"]
+              arguments:
+                values: ["valid", "rejected", "duplicate"]
 
   - name: stg_transactions
     description: "Clean, deduplicated, valid transactions — the marts build on this."
@@ -20,7 +21,8 @@ models:
         tests:
           - not_null
           - accepted_values:
-              values: ["EUR", "USD", "GBP", "JPY", "VND", "TWD"]
+              arguments:
+                values: ["EUR", "USD", "GBP", "JPY", "VND", "TWD"]
       - name: amount
         tests:
           - not_null
@@ -45,4 +47,5 @@ models:
       - name: account_tier
         tests:
           - accepted_values:
-              values: ["BASIC", "PLUS", "PREMIUM"]
+              arguments:
+                values: ["BASIC", "PLUS", "PREMIUM"]
