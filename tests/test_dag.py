@@ -97,7 +97,7 @@ def airflow_env(tmp_path_factory) -> dict[str, str]:
     return env
 
 
-def run(cmd: list[str], env: dict[str, str], timeout: int = 300,
+def run(cmd: list[str], env: dict[str, str], timeout: int = 180,
         check: bool = False) -> subprocess.CompletedProcess:
     """subprocess.run with a hard timeout; on timeout, fail with the log so far
     instead of hanging the CI job."""

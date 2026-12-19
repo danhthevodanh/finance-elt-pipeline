@@ -77,4 +77,4 @@ jobs:
           pip check
 
       - name: DAG integrity + end-to-end runs (backfill, re-run, bad data)
-        run: pytest -vv -s --durations=0 -m airflow -o addopts=""
+        run: pytest -x -vv -s --durations=0 -m airflow -o addopts=""
