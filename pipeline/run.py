@@ -15,7 +15,7 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DBT_DIR = PROJECT_ROOT / "dbt" / "finance"
-WAREHOUSE_PATH = PROJECT_ROOT / "data" / "warehouse.duckdb"
+WAREHOUSE_PATH = Path(os.environ.get("WAREHOUSE_PATH", PROJECT_ROOT / "data" / "warehouse.duckdb"))
 
 
 def _env() -> dict[str, str]:
@@ -26,9 +26,12 @@ def _env() -> dict[str, str]:
     return env
 
 
-def step_ingest(batch_date: str, offline: bool) -> None:
-    print(f"\n=== 1/3 Ingest raw (batch {batch_date}) ===")
+def step_ingest(batch_date: str, offline: bool, start_date: str | None = None) -> None:
+    span = f"{start_date}..{batch_date}" if start_date else batch_date
+    print(f"\n=== 1/3 Ingest raw (batch {span}) ===")
     cmd = [sys.executable, "-m", "ingestion.load_raw", "--batch-date", batch_date]
+    if start_date:
+        cmd += ["--start-date", start_date]
     if offline:
         cmd.append("--offline")
     subprocess.run(cmd, cwd=PROJECT_ROOT, env=_env(), check=True)
@@ -52,12 +55,14 @@ def step_report() -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run the finance ELT pipeline end to end.")
     parser.add_argument("--batch-date", default=dt.date.today().isoformat())
+    parser.add_argument("--start-date",
+                        help="Load every day from this date up to --batch-date.")
     parser.add_argument("--offline", action="store_true",
                         help="Use synthetic FX rates instead of the live source.")
     parser.add_argument("--skip-report", action="store_true")
     args = parser.parse_args()
 
-    step_ingest(args.batch_date, args.offline)
+    step_ingest(args.batch_date, args.offline, args.start_date)
     step_transform()
     if not args.skip_report:
         step_report()

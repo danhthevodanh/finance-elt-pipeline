@@ -1,17 +1,25 @@
-# Optional: run the pipeline under a real Airflow scheduler.
+# Optional: run the pipeline under a real Airflow 3 scheduler.
 #
-#   docker compose up
-#   # open http://localhost:8080  (user: admin, password printed in the logs)
+#   docker compose up -d
+#   # UI: http://localhost:8080 - the admin password is printed in the logs:
+#   docker compose logs airflow | grep -i password
 #
-# This is a single-container "airflow standalone" for demo purposes — simple to
-# start, not a production topology. The whole project is mounted read-write so the
-# DAG can write the DuckDB warehouse and the report images back to your checkout.
+#   # load the demo history, one day per run, oldest first:
+#   docker compose exec airflow airflow backfill create --dag-id finance_elt \
+#       --from-date 2026-10-01 --to-date 2026-11-30
+#
+# This is a single-container "airflow standalone" for demo purposes - simple to
+# start, not a production topology (that would be separate scheduler, API server
+# and workers, and Postgres for Airflow's own metadata). The project is mounted
+# read-write so the DAG can write the DuckDB warehouse and the report images back
+# to your checkout.
 #
 # You do NOT need Docker to use this project: `make demo` runs the same steps.
 
 services:
   airflow:
-    image: apache/airflow:2.9.3-python3.11
+    # Pinned on purpose: a rebuild must not silently upgrade Airflow.
+    image: apache/airflow:3.4.1-python3.11
     ports:
       - "8080:8080"
     environment:
@@ -19,6 +27,9 @@ services:
       AIRFLOW__CORE__DAGS_FOLDER: /opt/airflow/project/dags
       PROJECT_DIR: /opt/airflow/project
       DO_NOT_TRACK: "1"
+      # Optional: a Slack-compatible incoming-webhook URL for failure alerts.
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+      # Fine for a demo; for anything real, bake these into an image instead.
       _PIP_ADDITIONAL_REQUIREMENTS: "dbt-duckdb>=1.9 duckdb>=1.1 faker>=30.0 pandas>=2.2 matplotlib>=3.9"
     volumes:
       - ./:/opt/airflow/project

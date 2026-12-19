@@ -4,10 +4,17 @@ The raw layer is append-only and never edited: it stores each source exactly as
 received, plus two lineage columns — `ingested_at` and `source_name` — so you can
 always trace a mart figure back to the batch it came from.
 
-Idempotency: each load is scoped to a logical batch date. Re-running the same
-batch date first deletes that date's rows, then re-inserts, so running the
-pipeline twice for the same day can never double-count. This is the delete+insert
-flavour of idempotency, which is simple to reason about for a daily feed.
+Daily, idempotent loads: a batch is one calendar day. Loading batch D takes
+the transactions dated D and the FX rates for D, tags them `batch_date = D`,
+and first deletes whatever an earlier run loaded for D (delete + insert). So:
+
+* re-running the same day replaces it, never double-counts;
+* loading different days (a daily schedule, or an Airflow backfill) adds each
+  day exactly once.
+
+`--start-date` loads a whole range in one call (used to bootstrap history and
+by `make demo`); it is exactly equivalent to loading each day in turn, just
+faster because the synthetic feed is generated once.
 """
 from __future__ import annotations
 
@@ -76,25 +83,39 @@ def _ensure_tables(con: duckdb.DuckDBPyConnection) -> None:
     )
 
 
-def load(batch_date: str, allow_network: bool = True) -> dict[str, int]:
+def load(batch_date: str, allow_network: bool = True,
+         start_date: str | None = None) -> dict[str, int]:
+    """Load the days start_date..batch_date (inclusive; one day by default)."""
     con = _connect()
     _ensure_tables(con)
     now = dt.datetime.now(dt.timezone.utc)
-    bdate = dt.date.fromisoformat(batch_date)
+    last = dt.date.fromisoformat(batch_date)
+    first = dt.date.fromisoformat(start_date) if start_date else last
+    if first > last:
+        raise ValueError(f"start date {first} is after batch date {last}")
 
+    def in_batch(day: dt.date) -> bool:
+        return first <= day <= last
+
+    # The synthetic feed is deterministic (fixed seed), so slicing it by date
+    # behaves like a real source that is queried one day at a time.
     accounts = generate_accounts()
-    transactions = generate_transactions(accounts)
-    fx = fetch_fx_rates(allow_network=allow_network)
+    transactions = [t for t in generate_transactions(accounts) if in_batch(t.txn_date)]
+    fx = [r for r in fetch_fx_rates(allow_network=allow_network) if in_batch(r.rate_date)]
 
-    # Idempotent reload: clear this batch first, then insert.
+    # Idempotent reload: clear these days first, then insert.
     for table in ("raw_fx_rates", "raw_transactions", "raw_accounts"):
-        con.execute(f"DELETE FROM {RAW_SCHEMA}.{table} WHERE batch_date = ?", [bdate])
+        con.execute(
+            f"DELETE FROM {RAW_SCHEMA}.{table} WHERE batch_date BETWEEN ? AND ?",
+            [first, last],
+        )
 
+    # Accounts are a full snapshot per load (staging keeps the newest version).
     con.executemany(
         f"INSERT INTO {RAW_SCHEMA}.raw_accounts VALUES (?,?,?,?,?,?,?,?)",
         [
             (a.account_id, a.customer_name, a.country, a.account_tier,
-             a.opened_date, bdate, now, "synthetic_accounts")
+             a.opened_date, last, now, "synthetic_accounts")
             for a in accounts
         ],
     )
@@ -102,7 +123,7 @@ def load(batch_date: str, allow_network: bool = True) -> dict[str, int]:
         f"INSERT INTO {RAW_SCHEMA}.raw_transactions VALUES (?,?,?,?,?,?,?,?,?,?)",
         [
             (t.transaction_id, t.account_id, t.txn_date, t.currency, t.amount,
-             t.merchant, t.txn_type, bdate, now, "synthetic_transactions")
+             t.merchant, t.txn_type, t.txn_date, now, "synthetic_transactions")
             for t in transactions
         ],
     )
@@ -110,7 +131,7 @@ def load(batch_date: str, allow_network: bool = True) -> dict[str, int]:
         f"INSERT INTO {RAW_SCHEMA}.raw_fx_rates VALUES (?,?,?,?,?,?,?)",
         [
             (r.rate_date, r.currency, r.rate_per_eur, r.source,
-             bdate, now, "fx_feed")
+             r.rate_date, now, "fx_feed")
             for r in fx
         ],
     )
@@ -129,7 +150,11 @@ def main() -> None:
     parser.add_argument(
         "--batch-date",
         default=dt.date.today().isoformat(),
-        help="Logical batch date (YYYY-MM-DD). Re-running the same date is safe.",
+        help="Day to load (YYYY-MM-DD). Re-running the same day is safe.",
+    )
+    parser.add_argument(
+        "--start-date",
+        help="Load every day from this date up to --batch-date (bootstrap / catch-up).",
     )
     parser.add_argument(
         "--offline",
@@ -137,8 +162,9 @@ def main() -> None:
         help="Skip the live FX source and use the synthetic series.",
     )
     args = parser.parse_args()
-    counts = load(args.batch_date, allow_network=not args.offline)
-    print(f"[load_raw] batch {args.batch_date} loaded: {counts}")
+    counts = load(args.batch_date, allow_network=not args.offline, start_date=args.start_date)
+    span = f"{args.start_date}..{args.batch_date}" if args.start_date else args.batch_date
+    print(f"[load_raw] batch {span} loaded: {counts}")
 
 
 if __name__ == "__main__":

@@ -161,3 +161,24 @@ def test_redelivered_rows_are_deduplicated_not_double_counted(warehouse, tmp_pat
     with duckdb.connect(str(warehouse), read_only=True) as con:
         after = con.execute("select count(*) from main_marts.fct_transactions").fetchone()[0]
     assert after == before
+
+
+def test_dag_selectors_cover_every_dbt_node_exactly_once():
+    """The DAG runs `--selector staging_and_gates` then `--selector publish`;
+    together they must equal a plain `dbt build` - no node twice, none missed."""
+    env = os.environ.copy()
+    env.update(DBT_PROFILES_DIR=str(DBT_DIR), DO_NOT_TRACK="1",
+               WAREHOUSE_PATH=str(SOURCE_WAREHOUSE))
+
+    def ls(*args: str) -> set[str]:
+        out = subprocess.run(
+            ["dbt", "-q", "ls", "--resource-type", "model", "test", "unit_test",
+             "snapshot", "seed", *args],
+            cwd=DBT_DIR, env=env, capture_output=True, text=True, check=True,
+        ).stdout
+        return set(out.split())
+
+    gates, publish, everything = ls("--selector", "staging_and_gates"), ls("--selector", "publish"), ls()
+    assert gates and publish
+    assert gates & publish == set()
+    assert gates | publish == everything

@@ -1,0 +1,26 @@
+# Named selections used by the Airflow DAG (and handy on the command line).
+# Together they cover every node exactly once (checked in tests/test_dag.py),
+# so `--selector staging_and_gates` then `--selector publish` == `dbt build`.
+selectors:
+  - name: staging_and_gates
+    description: >
+      Staging models, their tests and unit tests, and the quality gates.
+      If this fails, nothing downstream runs.
+    definition:
+      union:
+        - method: path
+          value: models/staging
+        - method: tag
+          value: quality_gate
+
+  - name: publish
+    description: Everything else - marts, snapshot, reports and their tests.
+    definition:
+      union:
+        - method: fqn
+          value: "*"
+        - exclude:
+            - method: path
+              value: models/staging
+            - method: tag
+              value: quality_gate
